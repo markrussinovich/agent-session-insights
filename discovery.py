@@ -36,6 +36,14 @@ def path_key(value):
             value = str(Path(value).resolve())
         except (OSError, RuntimeError):
             pass
+    # Compare the DOS and UNC spellings of extended-length paths with their
+    # ordinary equivalents, while retaining other Windows namespaces.
+    if value.startswith("\\\\?\\"):
+        path = value[4:]
+        if path[:4].lower() == "unc\\":
+            value = "\\\\" + path[4:]
+        elif re.match(r"[A-Za-z]:[\\/]", path):
+            value = path
     if ntpath.splitdrive(value)[0]:
         if not ntpath.isabs(value):
             return None

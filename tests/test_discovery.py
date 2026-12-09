@@ -65,7 +65,7 @@ class DiscoveryTests(unittest.TestCase):
             confirm_output(output, approved=True)
         self.assertEqual(sentinel.read_text(encoding="utf-8"), "Keep this file.")
 
-    def source(self, harness, session, cwd=None, time=TIME, subagent=False):
+    def source(self, harness, session, cwd=None, time=TIME, subagent=False, *, git_root=None):
         cwd = str(cwd or self.repo)
         if harness == "copilot":
             path = self.homes[harness] / "session-state" / session / "events.jsonl"
@@ -74,6 +74,8 @@ class DiscoveryTests(unittest.TestCase):
                 "data": {"sessionId": session, "context": {"cwd": cwd},
                          "parentSessionId": "parent" if subagent else None},
             }
+            if git_root is not None:
+                metadata["data"]["context"]["gitRoot"] = str(git_root)
             records = [metadata, {"type": "user.message", "id": "u1", "timestamp": time,
                                   "data": {"content": "Build the feature"}}]
         elif harness == "codex":
@@ -234,6 +236,43 @@ class DiscoveryTests(unittest.TestCase):
         self.assertEqual(Path(result["sessions"][0]["path"]), compressed.resolve())
         self.assertEqual(len(result["warnings"]), 1)
         self.assertIn("unsupported DSH session format v3", result["warnings"][0])
+
+    def test_path_key_normalizes_extended_windows_paths(self):
+        pairs = (
+            (r"E:\Repos\Project", r"\\?\E:\Repos\Project"),
+            (r"\\server\share\Repo", r"\\?\uNc\SERVER\share\Repo"),
+        )
+        # Check lexical normalization without connecting to a network share.
+        with patch.object(Path, "resolve", autospec=True, side_effect=lambda path: path):
+            for standard, extended in pairs:
+                with self.subTest(path=extended):
+                    self.assertEqual(path_key(standard), path_key(extended))
+            volume = r"\\?\Volume{b1a82440-f24c-4fda-8a9b-4a11007f9940}\Repo"
+            self.assertNotEqual(path_key(volume), path_key(volume[4:]))
+            self.assertNotEqual(path_key(r"\\.\E:\Repos\Project"), path_key(pairs[0][0]))
+
+    @unittest.skipUnless(os.name == "nt", "Windows extended-length paths only")
+    def test_copilot_discovery_matches_mixed_windows_path_formats(self):
+        repo = self.repo / "path with spaces \u6d4b\u8bd5"
+        repo.mkdir()
+        standard = str(repo)
+        extended = "\\\\?\\" + standard
+        self.source("copilot", "conventional", standard, git_root=standard)
+        self.source("copilot", "extended", extended, git_root=extended)
+        self.source("copilot", "cwd-only", extended + r"\removed-subdirectory")
+        self.source("copilot", "sibling", extended + "-other")
+        self.source("copilot", "different-root", extended, git_root=extended + "-other")
+
+        inventory = json.loads(self.command("discover", "--repo", repo, "--harness", "copilot"))
+
+        sessions = {item["session"]: item["cwd"] for item in inventory["sessions"]}
+        self.assertEqual(sessions, {
+            "conventional": standard,
+            "extended": extended,
+            "cwd-only": extended + r"\removed-subdirectory",
+        })
+        self.assertEqual(inventory["warnings"], [])
+
 
     def test_discovery_normalizes_shared_paths_once_per_scan(self):
         for harness in self.homes:
