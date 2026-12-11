@@ -2,6 +2,7 @@ import json
 from pathlib import Path
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -76,6 +77,63 @@ class SourceTests(unittest.TestCase):
                  "content": [{"type": "reasoning", "text": "one more step"}]},
                  "usage": {"inputTokens": 20, "outputTokens": 5, "cacheReadTokens": 5}}},
         ]
+
+    def test_markdown_only_from_explicit_manifest(self):
+        records = self.dsh_records()
+        records[2]["data"]["content"][0]["text"] = "Excluded runtime-only context"
+        records[0]["cwd"] = "/private/fixture-project"
+        records[4]["data"]["message"]["content"][0]["text"] = "Private reasoning fixture sentinel"
+        records[4]["data"]["message"]["content"][-1]["text"] = "Done.\n~~~~\n# Still part of the reply"
+        source = self.root / "synthetic.v4.jsonl"
+        source.write_text("".join(json.dumps(row) + "\n" for row in records), encoding="utf-8")
+        args = {
+            "title": "Fixture [title]", "timezone": "UTC",
+            "sources": [{"harness": "dsh", "session": "synthetic", "path": source.name}],
+            "annotations": "annotations.json",
+        }
+        manifest = self.root / "manifest.json"
+        manifest.write_text(json.dumps(args), encoding="utf-8")
+        (self.root / "annotations.json").write_text(json.dumps({
+            "summary": "Reviewed annotation.",
+            "decisions": [{"input": "H001", "title": "Scope", "category": "Intent",
+                           "analysis": "Scope was explicit.", "response": "R001"}],
+        }), encoding="utf-8")
+        output = self.root / "out"
+        command = [
+            sys.executable, "-S", str(Path(__file__).resolve().parents[1] / "review.py"),
+            "run", "--manifest", str(manifest), "--output", str(output), "--markdown-only",
+        ]
+
+        def run(answer=""):
+            return subprocess.run(command, input=answer, capture_output=True, text=True, check=False)
+
+        result = run()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = output / "report.md"
+        content = report.read_text(encoding="utf-8")
+        self.assertIn(str(report), result.stdout)
+        self.assertIn(r"# Fixture \[title\]", content)
+        self.assertIn("Reviewed annotation.", content)
+        self.assertIn("Input H001", content)
+        self.assertIn("Agent-reported response R001", content)
+        self.assertIn("~~~~~text\nDone.\n~~~~\n# Still part of the reply\n~~~~~", content)
+        self.assertIn("Full report", content)
+        for excluded in ("Private reasoning fixture sentinel", "Excluded runtime-only context",
+                         "/private/fixture-project", str(source)):
+            self.assertNotIn(excluded, content)
+        self.assertTrue((output / "events.jsonl").exists())
+        self.assertFalse(any((output / name).exists() for name in
+                             ("report.html", "report.pdf", "player.html", "verification.json")))
+        self.assertEqual(run("n\n").returncode, 1)
+        self.assertEqual(report.read_text(encoding="utf-8"), content)
+        replaced = run("y\n")
+        self.assertEqual(replaced.returncode, 0, replaced.stderr)
+        self.assertEqual(report.read_text(encoding="utf-8"), content)
+
+        conflicting = subprocess.run(command + ["--public-base-url", "https://example.test/"],
+                                     capture_output=True, text=True, check=False)
+        self.assertEqual(conflicting.returncode, 2)
+        self.assertIn("not allowed with argument", conflicting.stderr)
 
     def test_dsh_messages_usage_tools_and_human_answers(self):
         events = self.dsh_log(self.dsh_records())

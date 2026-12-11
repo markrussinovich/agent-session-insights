@@ -36,7 +36,7 @@ def write_json(path, value):
 
 
 def print_outputs(output):
-    files = [output / name for name in ("report.html", "report.pdf", "player.html")
+    files = [output / name for name in ("report.html", "report.pdf", "player.html", "report.md")
              if (output / name).is_file()]
     if files:
         print("Outputs:")
@@ -100,7 +100,7 @@ def confirm_output(output, protected=(), *, clear=True, approved=False):
     allowed = {
         "collection.json", "events.jsonl", "analysis.json", "manifest.json", "discovery.json",
         "annotations.json", "pricing.json", "report.html", "report.pdf", "player.html",
-        "timeline.png", "verification.json",
+        "timeline.png", "verification.json", "report.md",
     }
     collection_path = output / "collection.json"
     if not collection_path.is_file():
@@ -391,13 +391,19 @@ def discover(harness, root):
                       for p in found], indent=2))
 
 
-def run_review(manifest_path, output, prepare=False, public_base_url=None):
+def run_review(manifest_path, output, prepare=False, public_base_url=None, *, markdown_only=False):
     manifest, collection, events = collect(manifest_path, output)
     interpretation = ({"summary": "Qualitative review pending.", "decisions": []}
                       if prepare else annotations(manifest_path, manifest, events))
     analysis = analyze(collection, events, interpretation)
     write_json(output / "analysis.json", analysis)
-    if not prepare:
+    if markdown_only:
+        if __package__:
+            from .render import report_markdown
+        else:
+            from render import report_markdown
+        write(output / "report.md", report_markdown(collection, events, analysis))
+    elif not prepare:
         if __package__:
             from .render import publish
         else:
@@ -839,11 +845,15 @@ def main():
             help="Required destination; asks before replacing an existing review (default No). No automatic output path.",
         )
         if command == "run":
-            command_parser.add_argument("--public-base-url", help="HTTPS site directory for PDF hyperlinks; HTML stays offline-compatible.")
+            mode = command_parser.add_mutually_exclusive_group()
+            mode.add_argument("--public-base-url", help="HTTPS site directory for PDF hyperlinks; HTML stays offline-compatible.")
+            mode.add_argument("--markdown-only", action="store_true",
+                              help="Write report.md and supporting evidence without Chromium, HTML, PDF, or a player.")
     args = parser.parse_args()
     os.umask(0o077)
     try:
-        if args.command == "run" or (args.command == "repo" and not args.logs_only):
+        if ((args.command == "run" and not args.markdown_only)
+                or (args.command == "repo" and not args.logs_only)):
             check_report_dependencies()
         if args.command == "discover":
             if args.repo:
@@ -864,12 +874,16 @@ def main():
         protected.extend(manifest_path.parent / manifest[key] for key in ("annotations", "pricing") if manifest.get(key))
         confirm_output(output, protected, approved=approved)
         run_review(manifest_path, output, args.command == "prepare",
-                   getattr(args, "public_base_url", None))
+                   getattr(args, "public_base_url", None),
+                   markdown_only=getattr(args, "markdown_only", False))
         if args.command == "prepare":
             print(f"Prepared evidence for annotation (not a completed review): {args.output.resolve()}")
             print_outputs(args.output.resolve())
             return
-        print(f"Verified review: {args.output.resolve() / 'report.html'}")
+        if args.markdown_only:
+            print(f"Markdown review: {output / 'report.md'}")
+        else:
+            print(f"Verified review: {output / 'report.html'}")
         print_outputs(args.output.resolve())
     except (ValueError, KeyError, OSError) as error:
         parser.exit(1, f"Review failed: {error}\n")

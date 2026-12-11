@@ -243,6 +243,23 @@ and scoping, [analysis rules](DESIGN.md#analysis-and-qualitative-review) for
 accounting limits, and the [example rate card](examples/pricing-rates.json) for
 the pricing schema. No report-time network access is needed for token pricing.
 
+### Markdown reports
+
+To use the report in other documentation or tools, add `--markdown-only` to
+`run` with an explicit or saved manifest and a fresh output directory:
+
+```powershell
+agent-session-insights run --manifest .\review.json --output .\markdown-review --markdown-only
+```
+
+This writes `report.md` and the supporting evidence without starting Chromium
+or generating HTML, PDF, or an interactive player. The Markdown includes
+coverage, observed usage, reviewed directions when supplied, and the
+normalized conversation with evidence IDs. Review the Markdown before sharing:
+the selected conversation can still contain sensitive text. The output
+directory also contains private source snapshots; share the reviewed
+`report.md`, not the full directory.
+
 ### Interactive reviewer agent
 
 For natural-language selection, use the bundled **agent-session-insights** agent
