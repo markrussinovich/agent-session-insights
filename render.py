@@ -212,6 +212,67 @@ def player_html(data):
     return html.replace("/* DATA */", json.dumps(data, ensure_ascii=False).replace("<", "\\u003c"))
 
 
+def markdown_text(value):
+    """Keep titles and labels on one line without interpreting their markup."""
+    return re.sub(r"([\\`*_{}\[\]<>#!|&~$])", r"\\\1", " ".join(value.split()))
+
+
+def markdown_block(value):
+    # Choose a fence longer than every tilde run so a recorded message cannot
+    # close it, even if that message contains its own Markdown fences.
+    length = max((len(match[0]) + 1 for match in re.finditer(r"~+", value)), default=3)
+    fence = "~" * max(3, length)
+    ending = "" if value.endswith("\n") else "\n"
+    return f"{fence}text\n{value}{ending}{fence}"
+
+
+def report_markdown(collection, events, analysis):
+    """Render a portable text report from the same normalized analysis as HTML."""
+    interpretation = analysis["interpretation"]
+    lines = [
+        f'# {markdown_text(analysis["title"])}', "",
+        markdown_text(interpretation["summary"]), "",
+        "## Coverage and usage", "",
+        "Only explicitly selected sessions are included. Estimates are not subscription bills.",
+        "",
+        f'- Sources: {len(collection["sources"])}',
+        f'- User inputs: {number(analysis["human_inputs"])}',
+        f'- Assistant messages: {number(analysis["assistant_messages"])}',
+        f'- Tool invocations: {number(analysis["tool_calls"])}',
+        f'- Metered requests: {number(analysis["metered_requests"])}',
+        f'- Inclusive input tokens: {number(analysis["input_tokens"])}',
+        f'- Output tokens: {number(analysis["output_tokens"])}',
+        f'- Recorded time span: {duration(analysis["timing"]["wall_ms"])} (dated records only)',
+        f'- {markdown_text(analysis["cost"])}',
+    ]
+    if collection["warnings"]:
+        lines += ["", "### Coverage warnings", ""]
+        lines.extend(f"- {markdown_text(warning)}" for warning in collection["warnings"])
+
+    lines += ["", "## Reviewed user directions", "",
+              "Historical agent responses are not independent proof of delivery.", ""]
+    if not interpretation["decisions"]:
+        lines += ["No reviewed directions supplied.", ""]
+    for decision in interpretation["decisions"]:
+        lines += [f'### {markdown_text(decision["title"])}', "",
+                  f'Input {decision["input"]} ({markdown_text(decision["category"])}).', "",
+                  markdown_text(decision["analysis"]), ""]
+        if decision.get("response"):
+            lines += [f'Agent-reported response {decision["response"]}.', ""]
+
+    lines += ["## Conversation", "",
+              "Evidence IDs match the normalized events. Tool payloads and internal reasoning are excluded.", ""]
+    roles = {"user": "User", "assistant": "Assistant"}
+    for event in events:
+        if event["kind"] not in roles:
+            continue
+        timestamp = event["timestamp"] or "Undated"
+        lines += [f'### {event["id"]} · {roles[event["kind"]]}',
+                  "", f'{timestamp} · {event["source"]}', "",
+                  markdown_block(event["text"]), ""]
+    return "\n".join(lines)
+
+
 def report_html(collection, events, analysis):
     e = escape
     by_id = {r["id"]: r for r in events}
