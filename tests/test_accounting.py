@@ -178,6 +178,30 @@ class AccountingTests(unittest.TestCase):
         self.assertEqual(result["requests"][0]["turn"], "H001")
         self.assertIn("response", result["requests"][0]["attribution"])
 
+    def test_usage_in_another_source_follows_the_responses_recorded_turn(self):
+        events = [
+            event("H001", "user", 0, turn_id="first"),
+            event("H002", "user", 1, turn_id="queued"),
+            event("R003", "assistant", 2, request_id="call", turn_id="first"),
+            event("A004", "usage", 3, identity="call", source="S02:1"),
+        ]
+        result = account(events, CARD)
+        self.assertEqual(result["requests"][0]["turn"], "H001")
+        self.assertEqual(result["turns"][0]["response_ids"], ["R003"])
+        self.assertEqual([turn["calls"] for turn in result["turns"]], [1, 0])
+
+    def test_response_turn_outside_scope_does_not_charge_a_nearby_input(self):
+        events = [
+            event("H001", "user", 0, turn_id="current"),
+            event("R002", "assistant", 1, request_id="old", turn_id="earlier"),
+            event("R003", "assistant", 2, request_id="explicit", turn_id="earlier"),
+            event("A004", "usage", 3, identity="old", source="S02:1"),
+            event("A005", "usage", 4, identity="explicit", source="S02:2", turn_id="current"),
+        ]
+        result = account(events, CARD)
+        self.assertEqual([r["turn"] for r in result["requests"]], [None, "H001"])
+        self.assertEqual(result["unattributed"]["calls"], 1)
+
     def test_undated_attribution_uses_source_lines_not_mixed_time_sort(self):
         events = [event("H002", "user", 1, source="S01:20"),
                   event("H001", "user", None, source="S01:10"),

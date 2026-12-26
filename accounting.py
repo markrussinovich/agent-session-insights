@@ -163,8 +163,13 @@ def input_attributions(events):
     def attribute(event):
         conversation = event["harness"], event["session"]
         owner, method = None, "Unattributed: no preceding input in scope."
-        if event.get("turn_id"):
-            candidates = recorded[(*conversation, event["turn_id"])]
+        response = responses.get((*conversation, event.get("identity")))
+        turn_id = event.get("turn_id")
+        # A matching reply may have been collected from a different source file.
+        if not turn_id and event["kind"] == "usage" and response:
+            turn_id = response.get("turn_id")
+        if turn_id:
+            candidates = recorded[(*conversation, turn_id)]
             if len(candidates) == 1:
                 owner, method = candidates[0], "Recorded turn ID."
             elif candidates:
@@ -173,7 +178,6 @@ def input_attributions(events):
             else:
                 method = "Unattributed: recorded turn ID has no input in scope."
         else:
-            response = responses.get((*conversation, event.get("identity")))
             owner = preceding(groups[conversation], response or event)
             if owner:
                 method = "Matching response's preceding input (inferred)." if response else (
